@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import time
 from pathlib import Path
@@ -81,9 +82,13 @@ class MetricsLogger:
         *,
         top_k: int = 10,
     ) -> list[dict[str, Any]]:
+        def _loss_key(sample: Mapping[str, Any]) -> float:
+            val = float(sample.get("loss", 0.0))
+            return math.inf if math.isnan(val) else val
+
         ranked = sorted(
             (dict(s) for s in samples),
-            key=lambda s: float(s.get("loss", 0.0)),
+            key=_loss_key,
             reverse=True,
         )[:top_k]
         payload = {"step": step, "worst_cases": ranked}
