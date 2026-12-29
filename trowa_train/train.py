@@ -12,6 +12,8 @@ import json
 import sys
 from pathlib import Path
 
+from .callbacks import TrowaTrainerCallback
+from .checkpoints import CheckpointTracker
 from .config import RunConfig, capture_env_metadata, load_config, seed_everything
 from .data import check_no_leakage, validate_records
 from .metrics import MetricsLogger
@@ -137,6 +139,13 @@ def run_training(cfg: RunConfig, *, dry_run: bool = False, resume: bool = False,
         report_to="none",
     )
 
+    checkpoint_tracker = CheckpointTracker(Path(cfg.output_dir) / "checkpoints_state.json")
+    callback = TrowaTrainerCallback(
+        logger=logger,
+        watchdog=watchdog,
+        checkpoint_tracker=checkpoint_tracker,
+        batch_size=cfg.batch_size,
+    )
     trainer = SFTTrainer(
         model=model,
         tokenizer=tokenizer,
@@ -145,8 +154,13 @@ def run_training(cfg: RunConfig, *, dry_run: bool = False, resume: bool = False,
         dataset_text_field=cfg.text_column,
         max_seq_length=cfg.max_seq_length,
         args=args,
+        callbacks=[callback],
     )
     trainer.train(resume_from_checkpoint=resume)
+
+    if callback.rollback_target:
+        print(f"[watchdog rollback] CRITICAL alert halted training; best verified checkpoint: {callback.rollback_target}")
+        return 2
 
     final_dir = Path(cfg.output_dir) / "final"
     model.save_pretrained(str(final_dir))
