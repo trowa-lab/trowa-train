@@ -6,10 +6,14 @@ import json
 import math
 import random
 from pathlib import Path
+from types import SimpleNamespace
 
+from trowa_train.callbacks import TrowaTrainerCallback
+from trowa_train.checkpoints import CheckpointTracker, verify_checkpoint_manifest
 from trowa_train.config import load_config, seed_everything
 from trowa_train.dashboard import render_dashboard_html
 from trowa_train.data import DataValidationError, check_no_leakage, validate_records
+from trowa_train.evaluation import build_golden_diffs, compute_slice_metrics, extract_worst_cases
 from trowa_train.metrics import MetricsLogger
 from trowa_train.train import run_training
 from trowa_train.watchdog import ResultWatchdog, WatchdogConfig
@@ -66,6 +70,53 @@ def test_watchdog_triggers() -> None:
 
     nan_alerts = wd.check_step(step=6, train_loss=float("nan"))
     assert any(a.code == "NAN_TRAIN_LOSS" for a in nan_alerts)
+
+
+def test_evaluation_slices_golden_and_worst() -> None:
+    prev = {"math": {"avg_loss": 0.4, "accuracy": 0.9}, "code": {"avg_loss": 0.5, "accuracy": 0.8}}
+    rows = [
+        {"slice": "math", "loss": 0.8, "correct": False},
+        {"slice": "code", "loss": 0.4, "correct": True},
+    ]
+    slices = compute_slice_metrics(rows, prev_best_slices=prev)
+    assert slices["math"]["regressed"] is True
+    assert slices["code"]["regressed"] is False
+
+    diffs = build_golden_diffs(
+        [{"id": "1", "input": "2+2", "target": "4", "pred": "4"}],
+        previous_preds={"1": "5"},
+    )
+    assert diffs[0]["changed"] is True
+
+    worst = extract_worst_cases(rows, top_k=1)
+    assert len(worst) == 1 and worst[0]["slice"] == "math"
+
+
+def test_checkpoint_manifest_and_callback_rollback(tmp_path: Path) -> None:
+    ckpt_dir = tmp_path / "checkpoint-10"
+    ckpt_dir.mkdir()
+    weights = ckpt_dir / "model.bin"
+    weights.write_bytes(b"ok-weights")
+
+    tracker = CheckpointTracker(tmp_path / "checkpoints_state.json")
+    assert tracker.record(ckpt_dir, step=10, val_loss=0.8) is True
+    assert verify_checkpoint_manifest(ckpt_dir) is True
+
+    logger = MetricsLogger(tmp_path / "run")
+    wd = ResultWatchdog()
+    cb = TrowaTrainerCallback(logger=logger, watchdog=wd, checkpoint_tracker=tracker, batch_size=2)
+    args = SimpleNamespace(output_dir=str(tmp_path))
+    control = SimpleNamespace(should_training_stop=False)
+
+    cb.on_log(args, SimpleNamespace(global_step=1), control, logs={"loss": 1.0, "learning_rate": 2e-4})
+    assert control.should_training_stop is False
+    cb.on_log(args, SimpleNamespace(global_step=2), control, logs={"loss": float("nan")})
+    assert control.should_training_stop is True
+    assert cb.rollback_target == str(ckpt_dir)
+
+    # Tampering breaks manifest verification
+    weights.write_bytes(b"corrupted")
+    assert verify_checkpoint_manifest(ckpt_dir) is False
 
 
 def test_metrics_dashboard_and_dry_run(tmp_path: Path) -> None:
