@@ -1,0 +1,35 @@
+# Model-agnostic Trowa Lab fine-tuning config.
+# Swap model_name and dataset_name / train_file for any future run.
+model_name: Qwen/Qwen2.5-14B-Instruct
+max_seq_length: 2048
+load_in_4bit: true
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+
+dataset_name: ""
+train_file: ""
+val_file: ""
+text_column: text
+streaming: false
+
+epochs: 3
+batch_size: 2
+grad_accum_steps: 8
+learning_rate: 0.0002
+weight_decay: 0.01
+warmup_ratio: 0.05
+lr_scheduler: cosine
+max_grad_norm: 1.0
+mixed_precision: bf16
+seed: 42
+
+eval_every_steps: 100
+save_every_steps: 100
+early_stopping_patience: 5
+golden_set_size: 20
+worst_cases_top_k: 10
+
+output_dir: runs/default
+hf_repo_id: ""
+push_to_hub: false
